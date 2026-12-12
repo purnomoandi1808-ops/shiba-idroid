@@ -57,6 +57,61 @@ build-apk.sh: no build/guest-dns/idroid-dns
 - `kernel/loader.cpp:819` — `getrandom` return value diabaikan (`-Wunused-result`). Bukan error.
 - `app/jni/display.c:190` — cast pointer JNI incompatible. Bukan error.
 
+## GPU — build Linux (Phase 7 awal)
+
+Dijalankan 2026-12-12 20:12. **Bukti eksekusi.**
+
+### Prasyarat yang dipasang
+
+| Item | Versi |
+|---|---|
+| rustup | 1.29.3 |
+| rustc (stable) | 1.100.1 |
+| **nightly-2026-11-03** (dipatok `work/src/reims-vgpu/rust-toolchain.toml`) | rustc 1.101.0-nightly |
+| target `aarch64-linux-android` | terpasang di toolchain nightly |
+
+### Sources
+
+`scripts/gpu-sources.sh` berhasil clone + patch:
+
+| Repo | Commit |
+|---|---|
+| reims-vgpu | `abc5591f` |
+| metal2vulkan | `ea3ae5c0` |
+| libadrenotools | `8f8ae8ce` |
+| mesa | `fe24cbae` |
+
+### Build
+
+`RVG_COMMITTED_METALLIBS=1 scripts/build-gpu.sh` (jalur yang README sebut "the path a Linux host always takes"):
+
+```
+Finished `release` profile [optimized + debuginfo] target(s) in 5m 35s
+built build/gpu/dist                  (167 MB)
+built build/gpu/host/bin/gpu-host     (5.0 MB)
+```
+
+| Artefak | Ukuran |
+|---|---|
+| `build/gpu/host/bin/gpu-host` | 5.012.784 B |
+| `build/gpu/host/bin/reims-vgpu-compile` | 13.524.264 B |
+| `build/gpu/host/lib/libreims_vgpu.so` | 161.189.928 B |
+| `build/gpu/dist/{bin,include,lib}` | 167 MB total |
+
+### Yang TIDAK bisa dibangun di Linux
+
+```
+scripts/build-gpu.sh: baris 54: xcrun: perintah tidak ditemukan
+```
+
+`build_bundle()` memanggil `xcrun --sdk iphoneos --show-sdk-path` untuk mengompilasi
+bundle Metal (`-arch arm64e -isysroot <iOS SDK>`). Tanpa Xcode, **`build/gpu/bundle/reims-graphics.bundle`
+tidak ada**, sehingga `build-apk.sh` baris 47 mensyaratkan keduanya (`gpu-host` **dan** bundle)
+tidak terpenuhi → APK dibangun dengan jalur CPU.
+
+**Artinya:** host Vulkan + library sudah jadi dan valid, tetapi **APK belum bisa memakainya**
+sampai bundle Metal dibuat di macOS.
+
 ## Kesimpulan
 
 - **Jalur Linux tervalidasi**: ikernel + fwprep + APK semuanya dapat dibangun dan dipaketkan.
