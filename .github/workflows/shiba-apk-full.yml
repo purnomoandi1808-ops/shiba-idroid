@@ -27,9 +27,9 @@ jobs:
           # The branch's tag is behind the merged release, so git describe names the
           # wrong version (0.6-118-g... for a tree that has v0.7). Name it for the
           # release the merge came from, plus the commit it was built at.
-          TAG=$(git tag --contains HEAD --list 'v[0-9]*' --sort=-v:refname | head -1)
+          TAG=$(git tag --contains HEAD --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+(\.[0-9]+)*$' | head -1)
           if [ -z "$TAG" ]; then
-            BASE=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD 2>/dev/null)
+            BASE=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD 2>/dev/null | grep -E '^v[0-9]+(\.[0-9]+)*$')
             BASE=${BASE#v}
             N=$(git rev-list --count "v$BASE..HEAD")
             NAME="$BASE+$N-$(git rev-parse --short=7 HEAD)"
