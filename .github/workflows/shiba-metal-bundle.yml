@@ -1,6 +1,7 @@
-# SHIBA iDroid - builds only the Metal bundle (gpu/bundle/reims-graphics.bundle)
-# on a stock GitHub macOS runner. The rest of the GPU stack (host, lib) is
-# already built on Linux; the bundle is the one piece that needs Apple's compiler.
+# SHIBA iDroid - builds only the Metal bundle (gpu/bundle/reims-graphics.bundle).
+# The rest of the GPU stack is built on Linux; the bundle is the one piece that
+# needs Apple's compiler. macos-26-arm64 carries Xcode 27, and IOS_MIN=26.0
+# targets the SDK that runner actually ships.
 name: SHIBA Metal bundle
 
 on:
@@ -11,10 +12,11 @@ permissions:
 
 jobs:
   bundle:
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: macos-26-arm64
+    timeout-minutes: 90
     env:
       RVG_COMMITTED_METALLIBS: 1
+      IOS_MIN: "26.0"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,6 +26,7 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-path
 
       - name: GPU sources
         run: |
@@ -33,16 +36,18 @@ jobs:
           rustup target add aarch64-linux-android
 
       - name: Build the Metal bundle
-        run: |
-          scripts/build-gpu.sh bundle
+        run: scripts/build-gpu.sh bundle
 
       - name: Verify
         run: |
-          ls -la build/gpu/bundle/
           du -sh build/gpu/bundle/reims-graphics.bundle
+          find build/gpu/bundle/reims-graphics.bundle -type f | wc -l
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: reims-graphics-bundle
-          path: build/gpu/bundle/reims-graphics.bundle
-          if-no-files-found: error
+          path: |
+            build/gpu/bundle/reims-graphics.bundle
+            build/gpu/bundle/obj
+          if-no-files-found: warn
