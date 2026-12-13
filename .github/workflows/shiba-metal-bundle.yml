@@ -1,7 +1,6 @@
-# SHIBA iDroid - builds only the Metal bundle (gpu/bundle/reims-graphics.bundle).
-# The rest of the GPU stack is built on Linux; the bundle is the one piece that
-# needs Apple's compiler. macos-26-arm64 carries Xcode 27, and IOS_MIN=26.0
-# targets the SDK that runner actually ships.
+# SHIBA iDroid - builds the Metal bundle (gpu/bundle/reims-graphics.bundle).
+# xcode-27 is GitHub's generally available Xcode 27 image and carries the
+# iOS 27 SDK that reims-vgpu's bundle sources compile against.
 name: SHIBA Metal bundle
 
 on:
@@ -12,11 +11,10 @@ permissions:
 
 jobs:
   bundle:
-    runs-on: macos-26
-    timeout-minutes: 90
+    runs-on: xcode-27
+    timeout-minutes: 120
     env:
       RVG_COMMITTED_METALLIBS: 1
-      IOS_MIN: "26.0"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,7 +24,6 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          xcrun --sdk iphoneos --show-sdk-path
 
       - name: GPU sources
         run: |
@@ -41,7 +38,7 @@ jobs:
       - name: Verify
         run: |
           du -sh build/gpu/bundle/reims-graphics.bundle
-          find build/gpu/bundle/reims-graphics.bundle -type f | wc -l
+          ls build/gpu/bundle/reims-graphics.bundle
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -49,5 +46,5 @@ jobs:
           name: reims-graphics-bundle
           path: |
             build/gpu/bundle/reims-graphics.bundle
-            build/gpu/bundle/obj
+            build/gpu/bundle-watch/reims-graphics.bundle
           if-no-files-found: warn
