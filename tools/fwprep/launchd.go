@@ -15,7 +15,7 @@ import (
 // Bump whenever launchdDisabledLabels, launchdDisabledAppExtensions, or
 // launchdCoreKeepLabels changes so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v11-shiba\n"
+const launchdPruneVersion = "p1-2-v12-shiba\n"
 
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
@@ -30,7 +30,8 @@ const launchdPruneVersion = "p1-2-v11-shiba\n"
 var launchdDisabledLabels = []string{
 	// SHIBA: the window server's GPU renderer and the wallpaper poster daemon abort
 	// without Metal during the first boot and respawn under launchd.
-	"com.apple.PosterBoard",
+	// SHIBA: PosterBoard stays on so the wallpaper can be changed; the widget
+	// extensions below stay off, which is what stalled the boot.
 	"com.apple.SBUserNotification",
 	// Absent SEP DRM, IOWatchdog, NVMe panic dump, CoreDevice TCP pairing.
 	"com.apple.fairplayd.H2",
@@ -315,6 +316,13 @@ var launchdDisabledAppExtensions = []string{
 	"com.apple.calculator.CalculatorWidget",
 	"com.apple.camera.LauncherControlExtension",
 	"com.apple.mobiletimer.WorldClockWidget",
+	"com.apple.Batteries.BatteriesAvocadoWidgetExtension",
+	"com.apple.Batteries.BatteriesWidgetExtension",
+	"com.apple.Screen Time.ScreenTimeWidgetExtension",
+	"com.apple.Siri.TypeToSiriWidgetExtension",
+	"com.apple.HearingApp.HearingWidgetExtension",
+	"com.apple.GAXApp.GAXAppWidgetExtension",
+	"com.apple.SleepWidgetContainer.SleepWidgetExtension",
 }
 
 // Daemons that keep their eager RunAtLoad through the prune. A client that asks for a Mach

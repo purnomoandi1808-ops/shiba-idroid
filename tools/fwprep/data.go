@@ -106,6 +106,17 @@ func prepareData(root, ikernel string, lockscreen bool) error {
 	if err := writePlist(filepath.Join(managed, ".GlobalPreferences.plist"), map[string]any{"CAEnableDeepFramebuffer": false}); err != nil {
 		return err
 	}
+	// SHIBA: turn off Live/Liquid Glass and the transparency-blur it is built on.
+	// A blurred backdrop is a compute/render pass per layer, which a Mali phone pays
+	// for on every frame; the flat design also matches what the user asked for.
+	managedPrefs := map[string]any{
+		"ReduceTransparencyEnabled": true,
+		"ReduceMotionEnabled": true,
+		"EnhancedGlass": map[string]any{"Enabled": false},
+	}
+	if err := writePlist(filepath.Join(managed, "com.apple.Accessibility.plist"), managedPrefs); err != nil {
+		return err
+	}
 	if err := stageSystemApps(root); err != nil {
 		return err
 	}
