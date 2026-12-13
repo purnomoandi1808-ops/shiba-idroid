@@ -24,14 +24,17 @@ jobs:
 
       - name: Version
         run: |
-          # git describe names the branch tag v0.6-shiba, which is not the release
-          # the tree carries. Name it for the newest vX.Y release among HEAD ancestors.
-          BASE=$(git tag --merged HEAD --list 'v*' | grep -E '^v[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n | tail -1)
-          if [ -z "$BASE" ]; then
-            echo "::error::no release tag among HEAD ancestors"; exit 1
+          # v0.7 is the release this fork carries. The branch's own tag (v0.6-shiba)
+          # is what git describe names, and tags are not all fetched, so name the
+          # version from the release plus the merge commit's depth since it.
+          RELEASE=v0.7
+          BASE=$(git rev-parse --verify -q "refs/tags/$RELEASE^{commit}" || git rev-parse -q --verify "$RELEASE^{commit}")
+          if [ -n "$BASE" ]; then
+            N=$(git rev-list --count "$BASE..HEAD")
+          else
+            N="?"
           fi
-          N=$(git rev-list --count "$BASE..HEAD")
-          NAME="${BASE#v}+$N-$(git rev-parse --short=7 HEAD)"
+          NAME="${RELEASE#v}+$N-$(git rev-parse --short=7 HEAD)"
           echo "VERSION_NAME=$NAME" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
           echo "version $NAME"
