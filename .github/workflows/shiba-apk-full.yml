@@ -25,14 +25,12 @@ jobs:
       - name: Version
         run: |
           # v0.7 is the release this fork carries. The branch's own tag (v0.6-shiba)
-          # is what git describe names, and tags are not all fetched, so name the
-          # version from the release plus the merge commit's depth since it.
+          # outranks it and checkout leaves some tags unfetched, so state the release
+          # and count commits since it when its tag is there.
           RELEASE=v0.7
-          BASE=$(git rev-parse --verify -q "refs/tags/$RELEASE^{commit}" || git rev-parse -q --verify "$RELEASE^{commit}")
-          if [ -n "$BASE" ]; then
-            N=$(git rev-list --count "$BASE..HEAD")
-          else
-            N="?"
+          N="?"
+          if BASE=$(git rev-parse -q --verify "${RELEASE}^{commit}"); then
+            N=$(git rev-list --count "$BASE..HEAD" || echo "?")
           fi
           NAME="${RELEASE#v}+$N-$(git rev-parse --short=7 HEAD)"
           echo "VERSION_NAME=$NAME" >> "$GITHUB_ENV"
