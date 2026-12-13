@@ -15,7 +15,7 @@ import (
 // Bump whenever launchdDisabledLabels, launchdDisabledAppExtensions, or
 // launchdCoreKeepLabels changes so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v8\n"
+const launchdPruneVersion = "p1-2-v9-shiba\n"
 
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
@@ -28,6 +28,10 @@ const launchdPruneVersion = "p1-2-v8\n"
 // (bluetoothd, wifid, WirelessRadioManager, PerfPowerServices, seld, aonsensed,
 // biometrickitd.pearl, mobileactivationd, manageddeviced, sleepd) are intentionally NOT here.
 var launchdDisabledLabels = []string{
+	// SHIBA: the window server's GPU renderer and the wallpaper poster daemon abort
+	// without Metal during the first boot and respawn under launchd.
+	"com.apple.PosterBoard",
+	"com.apple.SBUserNotification",
 	// Absent SEP DRM, IOWatchdog, NVMe panic dump, CoreDevice TCP pairing.
 	"com.apple.fairplayd.H2",
 	"com.apple.watchdogd",
@@ -293,7 +297,15 @@ var launchdReenabledLabels = []string{
 // Home Screen has no wallpaper (and a folder's backdrop, drawn from it, is blank). Keeping them
 // costs some boot time where PosterBoard starts them. The auto-removable proxy apps stay aside
 // (data.go).
-var launchdDisabledAppExtensions = []string{}
+var launchdDisabledAppExtensions = []string{
+	// SHIBA: widget extensions and the poster/render XPC services abort at launch
+	// without Metal (signal 5 / brk), then respawn, stalling the first boot. Their
+	// labels are the AppExtensions keys launchd holds; draw-on-CPU cannot serve them.
+	"com.apple.BarcodeScanner.BarcodeScannerWidgetExtension",
+	"com.apple.calculator.CalculatorWidget",
+	"com.apple.camera.LauncherControlExtension",
+	"com.apple.mobiletimer.WorldClockWidget",
+}
 
 // Daemons that keep their eager RunAtLoad through the prune. A client that asks for a Mach
 // service launchd only starts on demand gets an answer only if launchd can start it then;

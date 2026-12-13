@@ -299,6 +299,11 @@ func disableDaemons(dir string, watch bool) error {
 	for _, label := range disabledLabels(watch) {
 		disabled[label] = true
 	}
+	// SHIBA: an AppExtension removed from the launchd table is still requestable
+	// by label, and the widget/renderer ones abort without Metal. Deny them too.
+	for _, label := range launchdDisabledAppExtensions {
+		disabled[label] = true
+	}
 	b, err := plist.MarshalIndent(disabled, plist.XMLFormat, "\t")
 	if err != nil {
 		return err

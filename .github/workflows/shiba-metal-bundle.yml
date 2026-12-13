@@ -1,0 +1,48 @@
+# SHIBA iDroid - builds only the Metal bundle (gpu/bundle/reims-graphics.bundle)
+# on a stock GitHub macOS runner. The rest of the GPU stack (host, lib) is
+# already built on Linux; the bundle is the one piece that needs Apple's compiler.
+name: SHIBA Metal bundle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      RVG_COMMITTED_METALLIBS: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Show Xcode
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: GPU sources
+        run: |
+          scripts/gpu-sources.sh
+          cd work/src/reims-vgpu
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+
+      - name: Build the Metal bundle
+        run: |
+          scripts/build-gpu.sh bundle
+
+      - name: Verify
+        run: |
+          ls -la build/gpu/bundle/
+          du -sh build/gpu/bundle/reims-graphics.bundle
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reims-graphics-bundle
+          path: build/gpu/bundle/reims-graphics.bundle
+          if-no-files-found: error
