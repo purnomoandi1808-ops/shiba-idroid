@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   bundle:
-    runs-on: macos-26-arm64
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       RVG_COMMITTED_METALLIBS: 1
