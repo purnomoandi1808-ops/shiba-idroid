@@ -1,0 +1,78 @@
+# SHIBA iDroid - the complete APK, built on GitHub's Xcode 27 runner.
+# Unlike scripts/build-apk.sh on Linux this also carries the pieces that need
+# the iOS SDK: camera provider, speaker driver, IPA installer, DNS bridge and
+# the Metal bundle. xcode-27 supplies the iOS 27 SDK those sources compile
+# against, so IOS_MIN stays at its 27.0 default.
+name: SHIBA APK full
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 180
+    env:
+      RVG_COMMITTED_METALLIBS: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          echo "NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          ls "$ANDROID_HOME/ndk/" | head -5
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/fwprep/go.mod
+
+      - name: GPU sources
+        run: |
+          scripts/gpu-sources.sh
+          cd work/src/reims-vgpu
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+
+      - name: ikernel
+        run: scripts/build.sh
+
+      - name: Guest components (iOS)
+        run: |
+          scripts/build-camera.sh
+          scripts/build-audio.sh
+          scripts/build-installer.sh
+          scripts/build-dns.sh
+
+      - name: GPU library, Metal bundle, host
+        run: JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh lib bundle host
+
+      - name: Signing key
+        run: |
+          mkdir -p build
+          keytool -genkeypair -keystore build/debug.keystore -storepass android \
+            -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=SHIBA iDroid" 2>/dev/null || true
+
+      - name: APK
+        run: |
+          scripts/build-apk.sh | tee build/apk.log
+          grep '^build-apk.sh: no' build/apk.log || echo 'every part present'
+          NAME=SHIBA-iDroid-$(git rev-parse --short HEAD)
+          mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
+          (cd out && shasum -a 256 "$NAME.apk" | tee "$NAME.apk.sha256")
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shiba-apk-full
+          path: |
+            out/
+            build/apk.log
+          if-no-files-found: warn
