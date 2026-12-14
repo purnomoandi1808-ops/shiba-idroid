@@ -100,11 +100,14 @@ int main(int argc, char** argv) {
   envs[nenv++] = "PATH=/usr/bin:/bin:/usr/sbin:/sbin";
   envs[nenv++] = "HOME=/var/root";
   envs[nenv++] = "TMPDIR=/tmp/";
+  unsigned avc_off = 0;
   int i = 1;
   for (; i < argc && argv[i][0] == '-'; ++i) {
     if (!strcmp(argv[i], "--root") && i + 1 < argc) root = argv[++i];
     else if (!strcmp(argv[i], "--avc-decoder")) avc::requested |= avc::kAvc;
     else if (!strcmp(argv[i], "--hevc-decoder")) avc::requested |= avc::kHevc;
+    else if (!strcmp(argv[i], "--no-avc-decoder")) avc::requested &= ~avc::kAvc, avc_off |= avc::kAvc;
+    else if (!strcmp(argv[i], "--no-hevc-decoder")) avc::requested &= ~avc::kHevc, avc_off |= avc::kHevc;
     else if (!strcmp(argv[i], "--log") && i + 1 < argc) g_log_mask |= parse_log(argv[++i]);
     else if (!strcmp(argv[i], "-e") && i + 1 < argc && nenv < 62) envs[nenv++] = argv[++i];
     else if ((!strcmp(argv[i], "--guest-env") || !strcmp(argv[i], "--system-env")) && i + 1 < argc &&
@@ -168,6 +171,11 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--only") && i + 1 < argc) snprintf(g_log_only, sizeof g_log_only, "%s", argv[++i]);
     else usage();
   }
+  // SHIBA: the guest's video decoders are on by default on this phone. The PRs that
+  // added them leave them to two lines in ikernel.args; a phone whose owner cannot
+  // reach that file would never turn them on. --no-avc-decoder and --no-hevc-decoder
+  // still turn either off, and the flags in ikernel.args take part as before.
+  if (!avc::requested) avc::requested = (avc::kAvc | avc::kHevc) & ~avc_off;
   if (!root || i >= argc) usage();
   envs[nenv] = nullptr;
   const char* program = argv[i];
