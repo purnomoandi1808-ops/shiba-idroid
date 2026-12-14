@@ -207,6 +207,31 @@ final class CameraLink implements Closeable {
         return map == null ? null : map.getOutputSizes(ImageFormat.YUV_420_888);
     }
 
+    /**
+     * SHIBA: what Camera's Video mode needs in camera-capabilities.json (issue #481):
+     * sizes the camera can record through MediaRecorder, and the frame rates it offers.
+     * Without them iOS publishes no video formats, so the Video mode has nothing to
+     * configure and the record button does nothing.
+     */
+    private static void putVideo(JSONObject lens, CameraCharacteristics info) throws JSONException {
+        StreamConfigurationMap map = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+        if (map == null) return;
+        Size[] video = map.getOutputSizes(android.media.MediaRecorder.class);
+        if (video == null || video.length == 0) return;
+        org.json.JSONArray sizes = new org.json.JSONArray();
+        for (Size sz : video) {
+            JSONObject o = new JSONObject();
+            o.put("width", sz.getWidth()).put("height", sz.getHeight());
+            sizes.put(o);
+        }
+        lens.put("videoSizes", sizes);
+        // Frame rates: the AE target ranges, the largest of them (30 or 60 on most phones).
+        int maxFps = 0;
+        int[] ranges = info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+        if (ranges != null) for (int r : ranges) maxFps = Math.max(maxFps, r & 0xffff);
+        if (maxFps > 0) lens.put("maxFrameRate", maxFps);
+    }
+
     private static Size previewSize(Context context, Size[] sizes) {
         int w = 0, h = 0;
         DisplayManager dm = context.getSystemService(DisplayManager.class);
@@ -341,6 +366,7 @@ final class CameraLink implements Closeable {
             if (apertures != null && apertures.length > 0) lens.put("LensFNumber", apertures[0]);
             Float focus = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
             if (focus != null) lens.put("hasAutoFocus", focus > 0);
+            putVideo(lens, info);
             lenses.put(name, lens);
             Float zoom = facing == CameraCharacteristics.LENS_FACING_BACK && !noUltraWide ? widestZoom(info) : null;
             if (zoom != null && !lenses.has(ULTRA_WIDE)) {
