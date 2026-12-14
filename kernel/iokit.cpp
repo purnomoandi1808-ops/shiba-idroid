@@ -28,6 +28,7 @@
 #include "gpu.h"
 #include "hostlink.h"
 #include "iosurface.h"
+#include "videotoolbox.h"
 #include "ipc.h"
 #include "log.h"
 #include "path.h"
@@ -846,6 +847,7 @@ void load() {
   add_network_stack();
   add_smc();
   add_haptics();
+  add_video_decoder();
   ILOG(kLoad, "IOKit registry: %zu nodes", g_nodes.size());
 }
 
@@ -2355,6 +2357,7 @@ uint64_t user_client_trap(const uint64_t* a) {
     return static_cast<uint32_t>(kIOReturnBadArgument);
   const std::string& cls = g_nodes[g_conns[data].node].cls;
   if (cls == "IOSurfaceRoot") return iosurface::trap(static_cast<uint32_t>(a[1]), a + 2);
+  if (cls == "AppleAVDUserClient") return videotoolbox::trap(static_cast<uint32_t>(a[1]), a + 2);
   ILOG(kMissing, "IOConnectTrap %s index %llu", cls.c_str(), (unsigned long long)a[1]);
   return static_cast<uint32_t>(kIOReturnUnsupported);
 }
@@ -3147,5 +3150,44 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
 }
 
 void init() { g_latest_motion = shm::make<LatestMotion>(); }
+
+// Publishes AppleAVD, the node a decoder client matches. Its IOUserClientClass is the
+// class videocodecd holds an entitlement for; without the node the client matches nothing
+// and the framework hands its caller a NULL it dereferences at once (#717, #1588).
+//
+// The node claims the classes an iPhone publishes for its decoder, so a client that walks
+// the registry looking for AppleAVD finds it here. kernel/videotoolbox.cpp answers the
+// client's selectors.
+void add_video_decoder() {
+  int parent = -1;
+  uint64_t top = 0;
+  for (size_t i = 0; i < g_nodes.size(); ++i) {
+    if (conforms(g_nodes[i], "AppleAVD")) return;
+    if (parent < 0 && g_nodes[i].cls == "IOPlatformExpertDevice") parent = static_cast<int>(i);
+    if (parent < 0 && g_nodes[i].cls == "AppleARMPE") parent = static_cast<int>(i);
+    if (g_nodes[i].id > top) top = g_nodes[i].id;
+  }
+  if (parent < 0) return;
+  auto str = [](const char* s) {
+    Value v;
+    v.t = Value::kString;
+    v.s = s;
+    return v;
+  };
+  Node n;
+  n.name = n.cls = "AppleAVD";
+  n.chain = {"AppleAVD", "AppleAVDDecoder", "IOService", "IORegistryEntry", "OSObject"};
+  n.id = top + 1;
+  n.planes = 1;
+  n.props.t = Value::kDict;
+  n.props.dict = {{"IOClass", str("AppleAVD")},
+                  {"IOProviderClass", str("IOPlatformExpertDevice")},
+                  {"IOUserClientClass", str("AppleAVDUserClient")},
+                  {"IOMatchCategory", str("AppleAVD")}};
+  n.parent = parent;
+  g_nodes[parent].children.push_back(static_cast<int>(g_nodes.size()));
+  g_nodes.push_back(std::move(n));
+  ILOG(kLoad, "IOKit registry: AppleAVD published");
+}
 
 }  // namespace idroid::iokit
