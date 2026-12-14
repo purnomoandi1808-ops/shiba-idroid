@@ -29,6 +29,8 @@ final class Kernel {
     static volatile int panelPort = PanelLink.PORT;
     static volatile BootStats stats;
     private static Process process;  // the first ikernel process (launchd), if this app process started it
+    private static final String AVC_DECODER = "--avc-decoder";
+    private static VideoDecoderLink video;  // owned by this boot, not by an Activity
     private static volatile int generation;  // one more for each boot, to tell a watcher its boot is gone
     private static final Object bootLock = new Object();  // a boot beginning and a watcher reporting do not cross
 
@@ -53,7 +55,11 @@ final class Kernel {
         ExitReport.finish();
         NetworkLink.start(c, home(c));
         panelPort = savedPort(c);  // of a system an earlier app process booted
-        if (panelAnswers()) return State.RUNNING;
+        if (panelAnswers()) {
+            if (video == null && Device.current(c) == Device.PHONE)
+                video = VideoDecoderLink.reattach(home(c));
+            return State.RUNNING;
+        }
         synchronized (bootLock) {
             killAll();  // what is left of a boot that no longer serves the panel
             ++generation;  // a watcher of the last boot's end belongs to that one, not this
@@ -62,6 +68,7 @@ final class Kernel {
         stats = boot;
         File home = home(c);
         java.util.List<String> extra = lines(new File(home, "ikernel.args"));
+        boolean avc = takeAvcOption(extra);
         Integer override = overridePort(extra);
         int port = override != null ? override : freePorts();
         HomeReady.forget(c);  // the new system says again when its Home Screen is up
@@ -70,13 +77,17 @@ final class Kernel {
         cmd.add(ikernel);
         cmd.add("--root");
         cmd.add(new File(home, "root").getPath());
+        Device device = Device.current(c);
         cmd.add("--battery-socket");
         cmd.add(BatteryLink.socketPath(c).getPath());
         cmd.add("--torch-socket");
         cmd.add(TorchLink.socketPath(c).getPath());
+        if (device.ios()) {
+            cmd.add("--wifi-socket");
+            cmd.add(WifiLink.socketPath(c).getPath());
+        }
         GuestFiles.install(c, new File(home, "root"));  // the speaker's driver, the app installer, an 8-bit framebuffer
         // Hardware rendering, where the GPU's host starts.
-        Device device = Device.current(c);
         PhoneDisplay display = null;
         if (device == Device.PHONE) {
             android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
@@ -88,6 +99,15 @@ final class Kernel {
                         power != null && power.isPowerSaveMode()).effective(extra);
             } catch (IllegalArgumentException e) {
                 return launchFailed(c, boot, "Invalid phone display option", e);
+            }
+            // Use the resolved scale, including Battery Saver and command-line overrides.
+            // A pre-upgrade installation may have an untracked cache at either scale.
+            int scale = display == null ? 3 : display.scale;
+            int previous = prefs.getInt("boot-scale", 0);
+            if (previous != scale) {
+                if (PhoneDisplay.refreshScale(new File(home, "root"), previous, scale))
+                    prefs.edit().putInt("boot-scale", scale).commit();
+                else Log.w(TAG, "could not refresh MobileGestalt scale");
             }
             if (display != null && !extra.contains("--phone-display")) {
                 cmd.add("--phone-display");
@@ -102,7 +122,8 @@ final class Kernel {
         }
         java.util.List<String> gpu = Gpu.start(c, home, display);
         cmd.addAll(gpu);
-        if (gpu.isEmpty()) {
+        boolean cpuDisplay = gpu.isEmpty() || gpu.contains("--gpu-only");
+        if (cpuDisplay) {
             // Drawn on the CPU there are no GPU options, --refresh included: Settings' refresh
             // rate is passed here, so that it holds for either way of drawing.
             int limited = Gpu.limitedRate(c);
@@ -111,22 +132,23 @@ final class Kernel {
                 cmd.add(String.valueOf(limited));
             }
         }
-        if (device.ios() && gpu.isEmpty()) {
+        if (device.ios() && cpuDisplay) {
             // Drawn on the CPU, going Home from an app can abort backboardd ("found !=
             // slist->end ()", push_surface, ogl-context.cpp, under
             // CA::OGL::AsynchronousNode::retain_surface), and SpringBoard starts again. It
             // depends on timing: a Pixel 6 whose shared cache traps on few PAC instructions
             // aborts every time, the same phone kept busy does not. Without Core Animation's
             // asynchronous layers the path is not taken. Like the GPU's options this is a
-            // --guest-env: one of ikernel's 16, not given to the programs --only leaves out,
-            // and replaced by a later one of the same name in ikernel.args.
-            cmd.add("--guest-env");
+            // --system-env: one of ikernel's 16, given to every program whatever --only
+            // names, and replaced by a later one of the same name in ikernel.args.
+            cmd.add("--system-env");
             cmd.add("CA_DISABLE_ASYNCHRONOUS=1");
         }
         if (override == null && port != PanelLink.PORT) {
             cmd.add("--panel-port");
             cmd.add(String.valueOf(port));
         }
+        int beforeExtra = cmd.size();
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);
         if (device.ios()) Locales.apply(c, new File(home, "root"));  // Android's languages, region, clock format
@@ -135,6 +157,10 @@ final class Kernel {
         File ended = new File(home, "ikernel.reboot");
         ended.delete();  // what an earlier system said as it ended
         final int thisBoot = generation;
+        if (device == Device.PHONE) {
+            video = VideoDecoderLink.forBoot(home, avc);
+            if (video != null) cmd.add(beforeExtra, AVC_DECODER);
+        }
         try {
             process = new ProcessBuilder(cmd)
                     .directory(home)
@@ -145,6 +171,7 @@ final class Kernel {
                 boot.launched = android.os.SystemClock.elapsedRealtime();
                 boot.child = process;
                 boot.gpu = requestsGpu;
+                boot.posterGpu = gpu.contains("--gpu-only");
             }
             ExitReport.watch(c, process);
             panelPort = port;
@@ -153,7 +180,28 @@ final class Kernel {
             watchEnd(c.getApplicationContext(), process, ended, thisBoot);
             return State.RUNNING;
         } catch (IOException e) {
+            closeVideo();
             return launchFailed(c, boot, "cannot start ikernel", e);
+        }
+    }
+
+    // Extract this value-less flag before the option/value scans for the panel and GPU.
+    // A value or an argument to a guest executable is not a request to start a listener.
+    private static boolean takeAvcOption(java.util.List<String> args) {
+        boolean requested = false;
+        for (int i = 0; i < args.size() && args.get(i).startsWith("-"); ) {
+            if (AVC_DECODER.equals(args.get(i))) {
+                args.remove(i);
+                requested = true;
+            } else i += 2;
+        }
+        return requested;
+    }
+
+    private static void closeVideo() {
+        if (video != null) {
+            video.close();
+            video = null;
         }
     }
 
@@ -261,6 +309,7 @@ final class Kernel {
     static synchronized void switchTo(Context c, Device d) {
         if (process == null) panelPort = savedPort(c);
         BackgroundService.stop();
+        if (!d.ios()) WifiLink.stop();
         ExitReport.finish();
         killAll();
         stats = null;
@@ -271,6 +320,40 @@ final class Kernel {
         while (panelAnswers() && android.os.SystemClock.uptimeMillis() < deadline)
             android.os.SystemClock.sleep(50);
         Device.select(c, d);
+    }
+
+    /** Where a deleted system goes until it is all deleted (deleteSystem, finishDeleting). */
+    static File trash(Context c) {
+        return new File(c.getFilesDir(), "deleting");
+    }
+
+    /**
+     * Takes a device's system away (tiann/iDroid#1291): its root, with the apps and data on
+     * it, and what is left of a download or an install, so that the device has no firmware
+     * again. The device's settings and logs stay. A system that runs is powered off first.
+     * All of it is moved aside under boot's lock, so a boot asked for meanwhile finds no
+     * firmware; finishDeleting then frees the storage. Returns whether all of it moved.
+     */
+    static synchronized boolean deleteSystem(Context c, Device d) {
+        if (d == Device.current(c)) switchTo(c, d);
+        File home = d.home(c), trash = trash(c);
+        trash.mkdirs();
+        boolean moved = true;
+        for (String name : new String[] {"root", "root.new", "firmware"}) {
+            File f = new File(home, name);
+            if (!f.exists()) continue;
+            File to = new File(trash, d.model + "-" + name + "-" + System.nanoTime());
+            if (!f.renameTo(to)) {
+                Log.w(TAG, "cannot move " + f + " aside");
+                moved = false;
+            }
+        }
+        return moved;
+    }
+
+    /** Deletes what deleteSystem moved aside, a deletion an ended app left too; returns whether all is gone. */
+    static boolean finishDeleting(Context c) {
+        return FirmwareInstall.deleteTree(trash(c));
     }
 
     /** Finish a requested restart even if its activity goes away while the guest stops. */
@@ -308,6 +391,10 @@ final class Kernel {
                 p.waitFor();
             } catch (InterruptedException e) {
                 return;
+            }
+            synchronized (Kernel.class) {
+                if (process != p) return;  // an old watcher must not stop a newer boot's listener
+                closeVideo();  // includes an unexpected exit, with no reboot marker
             }
             boolean restart;
             synchronized (bootLock) {
@@ -462,6 +549,7 @@ final class Kernel {
      * ended in HOST_EXIT_MS is killed. Not on the main thread: boot's callers run it on their own.
      */
     private static void killAll() {
+        closeVideo();  // new boot, device switch or shutdown
         long began = android.os.SystemClock.uptimeMillis();
         File[] entries = new File("/proc").listFiles();
         if (entries == null) return;

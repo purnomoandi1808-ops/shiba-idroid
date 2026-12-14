@@ -27,6 +27,8 @@
 #include <utility>
 #include <vector>
 
+#include "avc.h"
+#include "bsd_aio.h"
 #include "bsd_lock.h"
 #include "bsd_fd.h"
 #include "commpage.h"
@@ -35,6 +37,7 @@
 #include "identity.h"
 #include "iokit.h"
 #include "torch.h"
+#include "wifi.h"
 #include "darwin.h"
 #include "loader.h"
 #include "log.h"
@@ -155,12 +158,12 @@ int at_path(int64_t dirfd, uint64_t p, bool follow, char* host_out) {
   return path::resolve(gpth, follow, host_out, nullptr, base);
 }
 
-Sys open_camera(int flags, uint8_t stream) {
-  if (strcmp(g_exe_path, "/usr/libexec/cameracaptured") || (flags & O_ACCMODE) != O_RDWR)
+Sys open_media(int flags, const char* service, const char* name, uint8_t stream) {
+  if (strcmp(g_exe_path, service) || (flags & O_ACCMODE) != O_RDWR)
     return Sys::fail(d::EACCES_);
   sockaddr_un address{};
   address.sun_family = AF_UNIX;
-  if (snprintf(address.sun_path, sizeof(address.sun_path), "%s/../camera.sock", path::root()) >=
+  if (snprintf(address.sun_path, sizeof(address.sun_path), "%s/../%s", path::root(), name) >=
       static_cast<int>(sizeof(address.sun_path))) return Sys::fail(d::ENAMETOOLONG_);
   int fd = socket(AF_UNIX, SOCK_STREAM | ((flags & O_CLOEXEC) ? SOCK_CLOEXEC : 0), 0);
   if (fd < 0) return host(fd);
@@ -175,11 +178,27 @@ Sys open_camera(int flags, uint8_t stream) {
     close(fd);
     return Sys::fail(d::EACCES_);
   }
-  const ssize_t sent = send(fd, &stream, sizeof(stream), MSG_NOSIGNAL);
-  if (sent != sizeof(stream)) {
-    const int err = sent < 0 ? errno : EIO;
-    close(fd);
-    return Sys::fail(d::err(err));
+  if (stream) {
+    const ssize_t sent = send(fd, &stream, sizeof(stream), MSG_NOSIGNAL);
+    if (sent != sizeof(stream)) {
+      const int err = sent < 0 ? errno : EIO;
+      close(fd);
+      return Sys::fail(d::err(err));
+    }
+  } else {
+    // A missing decoder reply must not stall the guest's media daemon.
+    timeval timeout{4, 0};
+    if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) ||
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout))) {
+      const int err = errno;
+      close(fd);
+      return Sys::fail(d::err(err));
+    }
+    uint8_t admitted;
+    if (recv(fd, &admitted, 1, 0) != 1 || admitted != 1) {
+      close(fd);
+      return Sys::fail(d::EBUSY_);
+    }
   }
   if ((flags & O_NONBLOCK) && fcntl(fd, F_SETFL, O_NONBLOCK) != 0) {
     const int err = errno;
@@ -283,9 +302,14 @@ Sys do_open(int64_t dirfd, uint64_t p, int dflags, int mode) {
     }
     return host(fd);
   }
-  if (!strcmp(host_path, "/dev/idroid-camera-stream")) return open_camera(lflags, 5);
-  if (!strcmp(host_path, "/dev/idroid-camera-front-stream")) return open_camera(lflags, 7);
-  if (!strcmp(host_path, "/dev/idroid-camera-ultrawide-stream")) return open_camera(lflags, 6);
+  if (avc::requested && avc::registered && !strcmp(host_path, avc::kDevice))
+    return open_media(lflags | O_CLOEXEC, avc::kService, "avc.sock", 0);
+  auto camera = [lflags](uint8_t mode) {
+    return open_media(lflags, "/usr/libexec/cameracaptured", "camera.sock", mode);
+  };
+  if (!strcmp(host_path, "/dev/idroid-camera-stream")) return camera(5);
+  if (!strcmp(host_path, "/dev/idroid-camera-front-stream")) return camera(7);
+  if (!strcmp(host_path, "/dev/idroid-camera-ultrawide-stream")) return camera(6);
   if (!strcmp(host_path, "/dev/idroid-haptic")) return open_haptic(lflags);
   if (!strcmp(host_path, hostlink::kAudioDevice)) {
     // The speaker is the audio server's alone: the volume link's owner is whoever holds it,
@@ -1072,6 +1096,7 @@ std::atomic<int> g_ulock_waiters_lock{0};
 }  // namespace
 
 void reset_sync_after_fork() {
+  bsd_aio::reset();
   memobj::reset_lock_after_fork();
   for (auto& w : g_ulock_waiters) w = {0, 0};
   g_ulock_waiters_lock.store(0);
@@ -1606,10 +1631,13 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         return host(ioctl(fd, 0x5410u, &hpgrp));
       }
       Sys net_res;
+      if (wifi::handle_ioctl(fd, req, a[2], &net_res)) return net_res;
       if (net_ioctl(fd, req, a[2], &net_res)) return net_res;
       switch (req) {
-        case 0x800c6502u:  // SIOCSKEVFILT: the kernel event socket's filter
+        case 0x800c6502u: {  // SIOCSKEVFILT: the kernel event socket's filter
+          if (wifi::enabled() && wifi::set_kev_filter(fd, a[2], &net_res)) return net_res;
           return Sys::ok();
+        }
         case 0xc0644e03u: {  // CTLIOCGINFO (struct ctl_info: id, name[96])
           if (!a[2] || !vm::range_in_guest(a[2], 100)) return Sys::fail(d::EFAULT_);
           const char* name = gp<char>(a[2]) + 4;
@@ -2233,6 +2261,22 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       }
       if (fs_call(c, n, a, &r)) return r;
       if (misc_call(c, n, a, &r)) return r;
+      static constexpr bsd_aio::Ops kAioOps{
+          copy_in,
+          vm::range_in_guest,
+          memobj::prepare_write,
+          [](int dsig) {
+            int lsig = proc::darwin_signal_to_linux(dsig);
+            if (lsig <= 0) return;
+            if (!guest_signal_is_caught(dsig)) {
+              ILOG(kMissing, "aio signal %d: guest signal has no handler", dsig);
+              return;
+            }
+            ::kill(getpid(), lsig);
+          },
+          kLogFd,
+      };
+      if (bsd_aio::call(n, a, &r, kAioOps)) return r;
       ILOG(kMissing, "bsd %s (%d)", bsd_name(n), n);
       return Sys::fail(d::ENOSYS_);
     }
