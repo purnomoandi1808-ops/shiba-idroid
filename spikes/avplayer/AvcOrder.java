@@ -63,7 +63,7 @@ public final class AvcOrder {
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, CodecCapabilities.COLOR_FormatYUV420Flexible);
         CameraYuv packer = new CameraYuv(w, h, 0);
         byte[] pixels = new byte[w * h * 3 / 2];
-        MediaCodec codec = VideoDecoderLink.decoder(format);
+        MediaCodec codec = VideoDecoderLink.decoder(format, AVC, false);
         try {
             if (!codec.getSupportedVendorParameters().contains(ORDER))
                 throw new IOException("Selected hardware AVC decoder does not advertise " + ORDER);
