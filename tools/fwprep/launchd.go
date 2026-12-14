@@ -15,7 +15,7 @@ import (
 // Bump whenever launchdDisabledLabels, launchdDisabledAppExtensions, or
 // launchdCoreKeepLabels changes so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v16-shiba\n"
+const launchdPruneVersion = "p1-2-v17-shiba\n"
 
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
@@ -354,6 +354,16 @@ var launchdDisabledAppExtensions = []string{
 	"com.apple.HearingApp.HearingWidgetExtension",
 	"com.apple.GAXApp.GAXAppWidgetExtension",
 	"com.apple.SleepWidgetContainer.SleepWidgetExtension",
+	// SHIBA: the guest log of a Pixel 8 shows these four killed by SIGKILL nineteen times
+	// in one boot, each respawned with a higher pid: MercuryPosterExtension six times and
+	// CollectionsPoster six. They draw a poster through Metal, which this GPU host refuses,
+	// so launchd restarts them until the boot stops. Upstream keeps them for a wallpaper;
+	// the loop costs more than the wallpaper is worth, and the Home Screen falls back to
+	// its solid backdrop. Remove these four lines to take the wallpaper back.
+	"com.apple.MercuryPosterExtension",
+	"com.apple.CollectionsPoster",
+	"com.apple.PhotosPosterProvider",
+	"com.apple.StocksWidget",
 }
 
 // Daemons that keep their eager RunAtLoad through the prune. A client that asks for a Mach
