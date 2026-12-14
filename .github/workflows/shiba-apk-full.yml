@@ -34,9 +34,8 @@ jobs:
               v[0-9]*.[0-9]*) ;;
               *) continue ;;
             esac
-            if [ -z "$BEST" ] || [ "$(printf '%s
-%s
-' "${BEST#v}" "${T#v}" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" = "${T#v}" ]; then
+            CH=$(printf '%s %s' "${BEST#v}" "${T#v}" | tr ' ' '\n' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+            if [ -z "$BEST" ] || [ "$CH" = "${T#v}" ]; then
               BEST="$T"
             fi
           done
