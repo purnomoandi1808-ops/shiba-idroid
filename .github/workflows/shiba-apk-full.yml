@@ -25,18 +25,29 @@ jobs:
 
       - name: Version
         run: |
-          # v0.7 is the release this fork carries. The branch's own tag (v0.6-shiba)
-          # outranks it and checkout leaves some tags unfetched, so state the release
-          # and count commits since it when its tag is there.
-          RELEASE=v0.7
-          N="?"
-          if BASE=$(git rev-parse -q --verify "${RELEASE}^{commit}"); then
-            N=$(git rev-list --count "$BASE..HEAD" || echo "?")
+          # Name it for the newest upstream release tag among HEAD's ancestors. The
+          # fork's own v0.6-shiba is skipped: it is a marker, not a release, and
+          # sorting by version puts v0.7.1 above v0.7 above v0.6.
+          BEST=""
+          for T in $(git tag --merged HEAD --list 'v*'); do
+            case "$T" in
+              v[0-9]*.[0-9]*) ;;
+              *) continue ;;
+            esac
+            if [ -z "$BEST" ] || [ "$(printf '%s
+%s
+' "${BEST#v}" "${T#v}" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" = "${T#v}" ]; then
+              BEST="$T"
+            fi
+          done
+          if [ -z "$BEST" ]; then
+            echo "::error::no release tag among HEAD ancestors"; exit 1
           fi
-          NAME="${RELEASE#v}+$N-$(git rev-parse --short=7 HEAD)"
+          N=$(git rev-list --count "$BEST..HEAD")
+          NAME="${BEST#v}+$N-$(git rev-parse --short=7 HEAD)"
           echo "VERSION_NAME=$NAME" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
-          echo "version $NAME"
+          echo "version $NAME (from $BEST)"
 
       - name: Show toolchain
         run: |
