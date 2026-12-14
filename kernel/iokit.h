@@ -26,11 +26,6 @@ bool serve(mig::Kobj kind, const mig::Request& rq, mig::ReplySpec& out);
 // the registry (an IOMedia with that BSD name)? Gives its device number.
 bool disk_node(const char* name, bool* raw, uint32_t* rdev);
 
-// Publishes AppleAVD, the node a decoder's client matches (AppleAVDUserClient). The phone
-// has no hardware decoder behind it: kernel/videotoolbox.cpp answers the client and takes
-// frames from MediaCodec on the host's side. Called from load(), after add_smc().
-void add_video_decoder();
-
 // iokit_user_client_trap(connect, index, p1..p6): a[0] is the connection's name.
 uint64_t user_client_trap(const uint64_t* a);
 
