@@ -380,7 +380,14 @@ bool layout_at(Props& p, uint64_t row_align) {
   if (!p.element_height) p.element_height = 1;
   bool biplanar = p.pixel_format == 0x34323076 || p.pixel_format == 0x34323066 ||  // 420v 420f
                   p.pixel_format == 0x78343230 || p.pixel_format == 0x78663230;    // x420 xf20
-  if (biplanar && !p.plane_count) {
+  if (biplanar && (!p.plane_count || (p.plane_count == 2 && !p.planes[0].width && !p.planes[0].height &&
+                                      !p.planes[0].bytes_per_row && !p.planes[0].size &&
+                                      !p.planes[1].width && !p.planes[1].height &&
+                                      !p.planes[1].bytes_per_row && !p.planes[1].size))) {
+    // A creator that names two planes and leaves them empty gets the biplanar layout its format
+    // implies, as a creator that named none does. Left to the loop below, empty planes take no
+    // rows and the surface comes back with no pixels: videocodecd asks for a 2688x1242 '420v'
+    // and finds a surface it cannot write a frame into (#717, #1588).
     bool ten = (p.pixel_format >> 24) == 'x';
     p.plane_count = 2;
     p.planes[0] = {p.width, p.height, 0, 0, 0, static_cast<uint16_t>(ten ? 2 : 1), 1, 1};
